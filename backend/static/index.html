@@ -8,7 +8,7 @@
     <title>FGO 最优羁绊组队求解器</title>
     <link rel="preconnect" href="https://static.atlasacademy.io" crossorigin>
     <link rel="stylesheet" href="/static/vendor/pico.min.css?v=2.1.1" />
-    <script src="/static/vendor/icons.js?v=20260904-2"></script>
+    <script src="/static/vendor/icons.js?v=20261223-1"></script>
     <style>
         :root {
             --pico-font-size: 100%;
@@ -1177,6 +1177,7 @@
                         </button>
                         <h6>排除从者</h6>
                         <button class="outline btn-add" onclick="openModal('svt', 'exclude')"><i data-lucide="user-minus"></i> 添加</button>
+                        <button class="outline btn-add" onclick="openImportModal()" title="从账号统计文件导入"><i data-lucide="upload"></i> 导入</button>
                     </div>
                     <div id="exclude-svt-panel" class="collapsible-panel">
                         <div id="exclude-svt-class-filters" class="filter-group exclude-svt-filter-group"></div>
@@ -1369,6 +1370,30 @@
         </article>
     </dialog>
 
+    <dialog id="import-modal">
+        <article style="max-width: 480px; width: 90%;">
+            <header>
+                <a href="#close" aria-label="Close" class="close" onclick="document.getElementById('import-modal').close()"></a>
+                <span>导入账号数据</span>
+            </header>
+            <label for="import-file">统计文件 (JSON)
+                <input type="file" id="import-file" accept=".json,application/json" onchange="handleImportFile(this)">
+            </label>
+            <small style="display: block; margin-bottom: 1rem; color: var(--pico-muted-color);">支持 <a href="https://github.com/ayamedog/fgo-stat-exporter" target="_blank" rel="noopener">fgo-stat-exporter</a> 导出的国服、日服统计 JSON。文件只在浏览器内读取，不会上传。</small>
+            <div id="import-options" hidden>
+                <p id="import-summary" style="margin-bottom: 0.75rem;"></p>
+                <label><input type="checkbox" id="import-missing" checked> 排除未拥有的从者（<span id="import-missing-count">0</span>）</label>
+                <label><input type="checkbox" id="import-full" checked> 排除羁绊已满的从者（<span id="import-full-count">0</span>，不含15绊）</label>
+                <label><input type="checkbox" id="import-bond15" checked> 将15绊从者加入15绊配置（<span id="import-bond15-count">0</span>）</label>
+                <label><input type="checkbox" id="import-replace"> 先清空现有的排除从者（重新导入时建议勾选）</label>
+            </div>
+            <footer style="margin-top: 1rem; text-align: right;">
+                <button type="button" class="secondary" onclick="document.getElementById('import-modal').close()" style="width: auto; margin-right: 0.5rem;">取消</button>
+                <button type="button" id="btn-import-apply" onclick="applyImport()" style="width: auto;" disabled>导入</button>
+            </footer>
+        </article>
+    </dialog>
+
     <dialog id="history-modal">
         <article style="max-width: 600px; width: 90%;">
             <header>
@@ -1386,5 +1411,6 @@
 
     <script src="/static/app.js?v=20260904-6"></script>
     <script src="/static/picker.js?v=20260904-5"></script>
+    <script src="/static/import.js?v=20261223-1"></script>
 </body>
 </html>
