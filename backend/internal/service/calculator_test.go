@@ -58,7 +58,7 @@ func TestOptimizePrefersLowerCostFormWhenBondIsEqual(t *testing.T) {
 	defer repo.Close()
 	service := NewCalculatorService(repo)
 
-	teams, _ := service.Optimize(16, 1, 0, 0, nil, nil, nil, nil, nil, nil, nil, nil, 100, "CN", false, nil, nil, nil)
+	teams, _ := service.Optimize(16, 1, 0, 0, nil, nil, nil, nil, nil, nil, nil, nil, 100, "CN", false, nil, nil, nil, 0)
 	if len(teams) == 0 {
 		t.Fatal("expected a team")
 	}
@@ -108,7 +108,7 @@ func TestFilterServantsUsesRegionalOverridesAndAvailability(t *testing.T) {
 	if got := service.FilterServants([]int{2780}, nil, nil, "CN"); len(got) != 0 {
 		t.Fatalf("expected no CN trait match, got %#v", got)
 	}
-	teams, _ := service.Optimize(1, 1, 0, 0, nil, nil, nil, []int{2}, []string{"default"}, nil, nil, nil, 100, "CN", false, nil, nil, nil)
+	teams, _ := service.Optimize(1, 1, 0, 0, nil, nil, nil, []int{2}, []string{"default"}, nil, nil, nil, 100, "CN", false, nil, nil, nil, 0)
 	if len(teams) != 0 {
 		t.Fatalf("expected unavailable mandatory servant to produce no teams, got %#v", teams)
 	}
@@ -140,7 +140,7 @@ func TestOptimizeRequiredServantOverridesExclusionAndCanStandAlone(t *testing.T)
 	defer repo.Close()
 	service := NewCalculatorService(repo)
 
-	teams, _ := service.Optimize(1, 2, 0, 0, nil, nil, nil, []int{1}, []string{"default"}, []int{1}, nil, nil, 100, "CN", false, nil, nil, nil)
+	teams, _ := service.Optimize(1, 2, 0, 0, nil, nil, nil, []int{1}, []string{"default"}, []int{1}, nil, nil, 100, "CN", false, nil, nil, nil, 0)
 	if len(teams) == 0 {
 		t.Fatal("expected the required-only team")
 	}
@@ -175,7 +175,7 @@ func TestOptimizeSearchesCECountsBelowCostHeuristic(t *testing.T) {
 	defer repo.Close()
 	service := NewCalculatorService(repo)
 
-	teams, _ := service.Optimize(128, 5, 6, 0, nil, nil, nil, nil, nil, nil, nil, nil, 100, "CN", false, nil, nil, nil)
+	teams, _ := service.Optimize(128, 5, 6, 0, nil, nil, nil, nil, nil, nil, nil, nil, 100, "CN", false, nil, nil, nil, 0)
 	if len(teams) == 0 {
 		t.Fatal("expected a valid team with fewer than the heuristic CE count")
 	}
@@ -208,7 +208,7 @@ func TestOptimizeAppliesPartyEventBonusOnlyWhenProviderIsSelected(t *testing.T) 
 	defer repo.Close()
 	service := NewCalculatorService(repo)
 
-	withProvider, _ := service.Optimize(2, 2, 0, 0, nil, nil, nil, nil, nil, nil, nil, nil, 100, "CN", true, []int{100}, nil, nil)
+	withProvider, _ := service.Optimize(2, 2, 0, 0, nil, nil, nil, nil, nil, nil, nil, nil, 100, "CN", true, []int{100}, nil, nil, 0)
 	if len(withProvider) == 0 || withProvider[0].TotalBond != 210 {
 		t.Fatalf("expected selected provider to grant 5%% to both servants, got %#v", withProvider)
 	}
@@ -225,12 +225,12 @@ func TestOptimizeAppliesPartyEventBonusOnlyWhenProviderIsSelected(t *testing.T) 
 		t.Fatalf("expected optional provider to use its lower-cost form, got cost=%d diffs=%#v", withProvider[0].TotalCost, withProvider[0].DiffChoice)
 	}
 
-	withoutProvider, _ := service.Optimize(2, 2, 0, 0, nil, nil, nil, nil, nil, []int{1}, nil, nil, 100, "CN", true, []int{100}, nil, nil)
+	withoutProvider, _ := service.Optimize(2, 2, 0, 0, nil, nil, nil, nil, nil, []int{1}, nil, nil, 100, "CN", true, []int{100}, nil, nil, 0)
 	if len(withoutProvider) == 0 || withoutProvider[0].TotalBond != 200 {
 		t.Fatalf("expected no party bonus without provider, got %#v", withoutProvider)
 	}
 
-	disabled, _ := service.Optimize(2, 2, 0, 0, nil, nil, nil, nil, nil, nil, nil, nil, 100, "CN", false, []int{100}, nil, nil)
+	disabled, _ := service.Optimize(2, 2, 0, 0, nil, nil, nil, nil, nil, nil, nil, nil, 100, "CN", false, []int{100}, nil, nil, 0)
 	if len(disabled) == 0 || disabled[0].TotalBond != 200 {
 		t.Fatalf("expected disabled event bonuses to be ignored, got %#v", disabled)
 	}
@@ -278,7 +278,7 @@ func TestOptimizeBond15FullProviderFillsEmptySlot(t *testing.T) {
 	]`)
 
 	// 已满15绊的5号位自身收益为0，但给4个队友各+25%：4*100 + 4*25 = 500
-	teams, _ := service.Optimize(10, 5, 0, 0, nil, nil, nil, nil, nil, nil, nil, nil, 100, "CN", false, nil, []int{5}, []bool{true})
+	teams, _ := service.Optimize(10, 5, 0, 0, nil, nil, nil, nil, nil, nil, nil, nil, 100, "CN", false, nil, []int{5}, []bool{true}, 0)
 	if len(teams) == 0 {
 		t.Fatal("expected a team")
 	}
@@ -300,7 +300,7 @@ func TestOptimizeBond15NotFullProviderEarnsNormally(t *testing.T) {
 	]`)
 
 	// 未满16绊的15绊从者（日服）自身正常获得羁绊，同时全队+25%：5*100 + 5*25 = 625
-	teams, _ := service.Optimize(10, 5, 0, 0, nil, nil, nil, nil, nil, nil, nil, nil, 100, "JP", false, nil, []int{5}, []bool{false})
+	teams, _ := service.Optimize(10, 5, 0, 0, nil, nil, nil, nil, nil, nil, nil, nil, 100, "JP", false, nil, []int{5}, []bool{false}, 0)
 	if len(teams) == 0 {
 		t.Fatal("expected a team")
 	}
@@ -322,7 +322,7 @@ func TestOptimizeBond15FullIncludedServantGrantsPartyBuff(t *testing.T) {
 	]`)
 
 	// 必选的已满15绊从者收益为0，队友各+25%：4*100 + 4*25 = 500
-	teams, _ := service.Optimize(10, 5, 0, 0, nil, nil, nil, []int{5}, []string{"default"}, nil, nil, nil, 100, "CN", false, nil, []int{5}, []bool{true})
+	teams, _ := service.Optimize(10, 5, 0, 0, nil, nil, nil, []int{5}, []string{"default"}, nil, nil, nil, 100, "CN", false, nil, []int{5}, []bool{true}, 0)
 	if len(teams) == 0 {
 		t.Fatal("expected a team")
 	}
@@ -342,7 +342,7 @@ func TestOptimizeBond15ExcludedServantIsIgnored(t *testing.T) {
 	]`)
 
 	// 排除优先于15绊配置：5号被排除后不得作为buff位入队
-	teams, _ := service.Optimize(10, 5, 0, 0, nil, nil, nil, nil, nil, []int{5}, nil, nil, 100, "CN", false, nil, []int{5}, []bool{true})
+	teams, _ := service.Optimize(10, 5, 0, 0, nil, nil, nil, nil, nil, []int{5}, nil, nil, 100, "CN", false, nil, []int{5}, []bool{true}, 0)
 	if len(teams) == 0 {
 		t.Fatal("expected a team")
 	}
@@ -364,7 +364,7 @@ func TestOptimizeBond15MultipleProvidersPickCheapest(t *testing.T) {
 	]`)
 
 	// 两个已满15绊provider叠加+50%：3*100 + 3*50 = 450
-	teams, _ := service.Optimize(10, 5, 0, 0, nil, nil, nil, nil, nil, nil, nil, nil, 100, "CN", false, nil, []int{5, 6}, []bool{true, true})
+	teams, _ := service.Optimize(10, 5, 0, 0, nil, nil, nil, nil, nil, nil, nil, nil, 100, "CN", false, nil, []int{5, 6}, []bool{true, true}, 0)
 	if len(teams) == 0 {
 		t.Fatal("expected a team")
 	}
@@ -387,7 +387,7 @@ func TestOptimizeBond15FullEventProviderStacksWithEventBuff(t *testing.T) {
 
 	// 已满15绊的活动全局buff提供者：自身收益0，队友各得活动5%（折算进自身收益）与15绊25%
 	// 4*(100+5) + 4*25 = 520
-	teams, _ := service.Optimize(10, 5, 0, 0, nil, nil, nil, nil, nil, nil, nil, nil, 100, "CN", true, []int{100}, []int{5}, []bool{true})
+	teams, _ := service.Optimize(10, 5, 0, 0, nil, nil, nil, nil, nil, nil, nil, nil, 100, "CN", true, []int{100}, []int{5}, []bool{true}, 0)
 	if len(teams) == 0 {
 		t.Fatal("expected a team")
 	}
@@ -399,8 +399,57 @@ func TestOptimizeBond15FullEventProviderStacksWithEventBuff(t *testing.T) {
 	}
 
 	// 不启用活动加成时退化为普通已满15绊位：4*100 + 4*25 = 500
-	plain, _ := service.Optimize(10, 5, 0, 0, nil, nil, nil, nil, nil, nil, nil, nil, 100, "CN", false, nil, []int{5}, []bool{true})
+	plain, _ := service.Optimize(10, 5, 0, 0, nil, nil, nil, nil, nil, nil, nil, nil, 100, "CN", false, nil, []int{5}, []bool{true}, 0)
 	if len(plain) == 0 || plain[0].TotalBond != 500 {
 		t.Fatalf("expected bond=500 without event bonus, got %#v", plain)
+	}
+}
+
+func TestOptimizeGrandServantCarriesExtraFreeCE(t *testing.T) {
+	dataDir := t.TempDir()
+	if err := os.Mkdir(filepath.Join(dataDir, "names"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	files := map[string]string{
+		"servants.json": `[
+			{"id":1,"name":"grand","diff":{"default":{"name":"Default","traits":[1],"cost":4,"img":""}},"event_bonuses":{},"event_extra_bonuses":{}}
+		]`,
+		"ces.json": `[
+			{"id":11,"name":"a","img":"","cost":12,"filters":[[[1],20]]},
+			{"id":12,"name":"b","img":"","cost":9,"filters":[[[1],10]]},
+			{"id":13,"name":"c","img":"","cost":5,"filters":[[[1],5]]}
+		]`,
+		"names/traits.json": `{}`,
+	}
+	for name, content := range files {
+		if err := os.WriteFile(filepath.Join(dataDir, name), []byte(content), 0644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	repo, err := repository.NewRepository(dataDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer repo.Close()
+	service := NewCalculatorService(repo)
+	run := func(costLimit, grandCount int) (int, int, int) {
+		teams, _ := service.Optimize(costLimit, 1, 1, 0, nil, nil, nil, []int{1}, []string{"default"}, nil, nil, nil, 100, "CN", false, nil, nil, nil, grandCount)
+		if len(teams) == 0 {
+			t.Fatal("expected a team")
+		}
+		return len(teams[0].CraftEssences), teams[0].TotalCost, teams[0].TotalBond
+	}
+
+	// 普通从者只能带一张
+	if ces, cost, bond := run(100, 0); ces != 1 || cost != 16 || bond != 120 {
+		t.Fatalf("normal: got ces=%d cost=%d bond=%d", ces, cost, bond)
+	}
+	// 戴冠从者带两张，cost最高的一张免费：4 + 9 = 13
+	if ces, cost, bond := run(13, 1); ces != 2 || cost != 13 || bond != 130 {
+		t.Fatalf("grand: got ces=%d cost=%d bond=%d", ces, cost, bond)
+	}
+	// cost不足以再带9费礼装时，改带5费：4 + 5 = 9
+	if ces, cost, bond := run(12, 1); ces != 2 || cost != 9 || bond != 125 {
+		t.Fatalf("grand tight: got ces=%d cost=%d bond=%d", ces, cost, bond)
 	}
 }

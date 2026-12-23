@@ -356,9 +356,30 @@ func (s *CalculatorService) getEventMultiplier(svt *model.Servant, serverType st
 	return multiplier
 }
 
-func (s *CalculatorService) Optimize(costLimit int, svtLimit int, ceLimit int, supportLimit int, includeSupportCe []int, excludeSupportCe []int, allowTraits []int, includeSvt []int, includeSvtDiff []string, excludeSvt []int, includeCe []int, excludeCe []int, baseBond int, serverType string, enableEventBonus bool, selectedEventIds []int, bond15Svt []int, bond15Full []bool) ([]model.TeamResponse, time.Duration) {
+// grandCostDiscount 返回戴冠从者追加礼装免除的cost。
+// 每位戴冠从者多带一张礼装且该礼装不计cost，因此免除组合中cost最高的grandCount张。
+func grandCostDiscount(ces []model.CraftEssence, grandCount int) int {
+	if grandCount <= 0 {
+		return 0
+	}
+	costs := make([]int, len(ces))
+	for i, ce := range ces {
+		costs[i] = ce.Cost
+	}
+	sort.Sort(sort.Reverse(sort.IntSlice(costs)))
+	discount := 0
+	for _, cost := range costs[:min(grandCount, len(costs))] {
+		discount += cost
+	}
+	return discount
+}
+
+func (s *CalculatorService) Optimize(costLimit int, svtLimit int, ceLimit int, supportLimit int, includeSupportCe []int, excludeSupportCe []int, allowTraits []int, includeSvt []int, includeSvtDiff []string, excludeSvt []int, includeCe []int, excludeCe []int, baseBond int, serverType string, enableEventBonus bool, selectedEventIds []int, bond15Svt []int, bond15Full []bool, grandCount int) ([]model.TeamResponse, time.Duration) {
 	startTime := time.Now()
-	log.Println("Optimize called with costLimit:", costLimit, "svtLimit:", svtLimit, "ceLimit:", ceLimit)
+	log.Println("Optimize called with costLimit:", costLimit, "svtLimit:", svtLimit, "ceLimit:", ceLimit, "grandCount:", grandCount)
+
+	// 每位戴冠从者可多带一张礼装
+	ceLimit += grandCount
 
 	selectedEvents := make(map[int]bool)
 	for _, id := range selectedEventIds {
@@ -697,6 +718,7 @@ func (s *CalculatorService) Optimize(costLimit int, svtLimit int, ceLimit int, s
 					ceCost += ce.Cost
 					userCeDense[k] = ceIdToDense[ce.Id]
 				}
+				ceCost -= grandCostDiscount(ceCombo, grandCount)
 
 				if ceCost > costLimit {
 					continue

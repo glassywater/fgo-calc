@@ -1,12 +1,13 @@
 let CURRENT_USER = null;
 let ALL_DATA = { servants: [], craftEssences: [], traits: {} };
-// state版本：1=初版（无version字段），2=引入15绊配置。
+// state版本：1=初版（无version字段），2=引入15绊配置，3=助战礼装数量与戴冠从者。
 // 新增字段时递增版本，loadState会先全量重置再应用，旧state缺失的字段自然落到默认值，无需逐字段迁移。
-const STATE_VERSION = 2;
+const STATE_VERSION = 3;
 
 function createDefaultSelections() {
     return {
         includeSvt: new Map(),
+        grandSvt: new Set(), // 必选从者中戴冠的id
         excludeSvt: new Set(),
         includeCe: new Set(),
         excludeCe: new Set(),
@@ -421,6 +422,22 @@ function isSupportCandidateCe(ce) {
     });
 }
 
+// 戴冠从者的追加礼装由后端免除cost；未标记戴冠从者时，戴冠战沿用固定+12的估算
+function getCrownCostBonus() {
+    return document.getElementById('enable-crown-war').checked && SELECTIONS.grandSvt.size === 0 ? 12 : 0;
+}
+
+function refreshGrandSvt() {
+    SELECTIONS.grandSvt.forEach(id => {
+        if (!SELECTIONS.includeSvt.has(id)) SELECTIONS.grandSvt.delete(id);
+    });
+    const hint = document.getElementById('grand-ce-hint');
+    if (!hint) return;
+    const count = SELECTIONS.grandSvt.size;
+    hint.hidden = count === 0;
+    hint.textContent = `戴冠从者另加 ${count} 张`;
+}
+
 function refreshSupportLockLimitText() {
     const countRow = document.getElementById('support-ce-count-row');
     if (countRow) {
@@ -540,6 +557,7 @@ function saveState() {
         },
         selections: {
             includeSvt: Array.from(SELECTIONS.includeSvt.entries()),
+            grandSvt: Array.from(SELECTIONS.grandSvt),
             excludeSvt: Array.from(SELECTIONS.excludeSvt),
             includeCe: Array.from(SELECTIONS.includeCe),
             excludeCe: Array.from(SELECTIONS.excludeCe),
@@ -597,6 +615,7 @@ function applyState(state) {
         }
         if (state.selections) {
             if (state.selections.includeSvt) SELECTIONS.includeSvt = new Map(state.selections.includeSvt);
+            if (state.selections.grandSvt) SELECTIONS.grandSvt = new Set(state.selections.grandSvt);
             if (state.selections.excludeSvt) SELECTIONS.excludeSvt = new Set(state.selections.excludeSvt);
             if (state.selections.includeCe) SELECTIONS.includeCe = new Set(state.selections.includeCe);
             if (state.selections.excludeCe) SELECTIONS.excludeCe = new Set(state.selections.excludeCe);
@@ -1068,6 +1087,7 @@ function renderSelectionList(type, list) {
     const container = document.getElementById(getSelectionContainerId(type, list));
     if (!container) return;
     container.innerHTML = '';
+    if (type === 'svt' && list === 'include') refreshGrandSvt();
     const items = type === 'svt' ? getActiveServants() : ALL_DATA.craftEssences;
     
     const selection = (type === 'svt' && list === 'include') ? 
@@ -1100,6 +1120,23 @@ function renderSelectionList(type, list) {
             const div = createAvatar(id, name, img, null, () => removeItem(type, list, id), type === 'ce');
             if (type === 'svt') {
                 renderEventBonuses(div, item);
+            }
+            if (type === 'svt' && list === 'include') {
+                const toggle = document.createElement('label');
+                toggle.className = 'bond15-full-toggle';
+                toggle.title = '戴冠从者可携带两张礼装，追加的一张不计Cost';
+                const checkbox = document.createElement('input');
+                checkbox.type = 'checkbox';
+                checkbox.checked = SELECTIONS.grandSvt.has(id);
+                checkbox.onclick = event => event.stopPropagation();
+                checkbox.onchange = () => {
+                    if (checkbox.checked) SELECTIONS.grandSvt.add(id);
+                    else SELECTIONS.grandSvt.delete(id);
+                    refreshGrandSvt();
+                    saveState();
+                };
+                toggle.append(checkbox, '戴冠');
+                div.appendChild(toggle);
             }
             if (type === 'svt' && list === 'bond15') {
                 const badge = document.createElement('div');
@@ -1161,7 +1198,7 @@ async function calculate() {
         }
         const rawCostLimit = parseInt(document.getElementById('cost-limit').value, 10);
         const costLimit = crownWarEnabled && !Number.isNaN(rawCostLimit)
-            ? rawCostLimit + 12
+            ? rawCostLimit + getCrownCostBonus()
             : document.getElementById('cost-limit').value;
         params.append('costlimit', costLimit);
         params.append('svtlimit', document.getElementById('svt-limit').value);
@@ -1176,6 +1213,7 @@ async function calculate() {
         SELECTIONS.includeSvt.forEach((diff, id) => {
             params.append('includesvt', id);
             params.append('includesvtdiff', diff);
+            params.append('includesvtgrand', SELECTIONS.grandSvt.has(id) ? 'true' : 'false');
         });
         SELECTIONS.excludeSvt.forEach(id => params.append('excludesvt', id));
         SELECTIONS.includeCe.forEach(id => params.append('includece', id));
@@ -1285,7 +1323,7 @@ function renderResults(teams, backendDuration, networkDuration) {
     const container = document.getElementById('results-container');
     const list = document.getElementById('results-list');
     list.innerHTML = '';
-    const crownCostBonus = document.getElementById('enable-crown-war').checked ? 12 : 0;
+    const crownCostBonus = getCrownCostBonus();
 
     if (backendDuration !== undefined) {
         const p = document.createElement('p');
@@ -1343,6 +1381,12 @@ function renderResults(teams, backendDuration, networkDuration) {
                 const div = createAvatar(svt.id, name, detail.img, () => showSvtTraits(svt, diffKey));
 
                 renderEventBonuses(div, svt);
+                if (SELECTIONS.grandSvt.has(svtId)) {
+                    const badge = document.createElement('div');
+                    badge.className = 'bond15-badge';
+                    badge.textContent = '戴冠·双礼装';
+                    div.appendChild(badge);
+                }
                 if (SELECTIONS.bond15.has(svtId)) {
                     const badge = document.createElement('div');
                     badge.className = 'bond15-badge';
@@ -1378,7 +1422,10 @@ function renderResults(teams, backendDuration, networkDuration) {
         ceGrid.className = 'team-grid';
         teamDiv.appendChild(ceGrid);
 
-        const ceLimit = parseInt(document.getElementById('ce-limit').value, 10);
+        const ceLimit = Math.max(
+            parseInt(document.getElementById('ce-limit').value, 10) + SELECTIONS.grandSvt.size,
+            team.CraftEssences.length
+        );
          for (let i = 0; i < ceLimit; i++) {
             const wrapper = document.createElement('div');
             wrapper.className = 'result-item-wrapper';
