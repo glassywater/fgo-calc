@@ -475,6 +475,21 @@
                 transform: scale(1.1);
             }
         }
+        .support-ce-count-row {
+            display: flex;
+            align-items: center;
+            gap: 0.75rem;
+            margin-bottom: 0.5rem;
+        }
+        .support-ce-count-row[hidden] {
+            display: none;
+        }
+        .support-ce-count-row select {
+            width: auto;
+            margin: 0;
+            padding-top: 0.35rem;
+            padding-bottom: 0.35rem;
+        }
         .crown-class-picker {
             position: relative;
             margin-bottom: 1rem;
@@ -1146,6 +1161,13 @@
                 <input type="checkbox" id="consider-support-ce" role="switch" checked>
                 考虑助战礼装
             </label>
+            <label id="support-ce-count-row" class="support-ce-count-row">
+                助战礼装数量
+                <select id="support-ce-count">
+                    <option value="1" selected>1</option>
+                    <option value="2">2</option>
+                </select>
+            </label>
 
             <label style="margin-bottom: 0.5rem;">
                 <input type="checkbox" id="enable-event-bonus" role="switch" onchange="toggleEventSelection()">
@@ -1409,7 +1431,7 @@
         </article>
     </dialog>
 
-    <script src="/static/app.js?v=20260904-6"></script>
+    <script src="/static/app.js?v=20261223-1"></script>
     <script src="/static/picker.js?v=20260904-5"></script>
     <script src="/static/import.js?v=20261223-1"></script>
 </body>

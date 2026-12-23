@@ -388,7 +388,9 @@ function renderExcludeSvtClassFilters() {
 
 function getSupportLimitValue() {
     if (!document.getElementById('consider-support-ce')?.checked) return 0;
-    return document.getElementById('enable-crown-war')?.checked ? 2 : 1;
+    // 戴冠战固定为2，其他场景由用户选择1或2
+    if (document.getElementById('enable-crown-war')?.checked) return 2;
+    return document.getElementById('support-ce-count')?.value === '2' ? 2 : 1;
 }
 
 // 添加排除从者时，若当前职阶显示筛选会将其隐藏，则重置筛选以保证可见。
@@ -420,6 +422,11 @@ function isSupportCandidateCe(ce) {
 }
 
 function refreshSupportLockLimitText() {
+    const countRow = document.getElementById('support-ce-count-row');
+    if (countRow) {
+        countRow.hidden = !document.getElementById('consider-support-ce').checked
+            || document.getElementById('enable-crown-war').checked;
+    }
     const el = document.getElementById('support-lock-limit-text');
     if (!el) return;
     el.textContent = String(getSupportLimitValue());
@@ -525,6 +532,7 @@ function saveState() {
             svtLimit: document.getElementById('svt-limit').value,
             ceLimit: document.getElementById('ce-limit').value,
             considerSupportCe: document.getElementById('consider-support-ce').checked,
+            supportCeCount: document.getElementById('support-ce-count').value,
             baseBond: document.getElementById('base-bond').value,
             server: document.getElementById('server-select').value,
             enableEventBonus: document.getElementById('enable-event-bonus').checked,
@@ -578,11 +586,14 @@ function applyState(state) {
                 const legacyLimit = parseInt(state.config.supportLimit, 10);
                 document.getElementById('consider-support-ce').checked = !Number.isNaN(legacyLimit) && legacyLimit > 0;
             }
+            // 旧state没有该字段，回到默认值1
+            document.getElementById('support-ce-count').value = String(state.config.supportCeCount) === '2' ? '2' : '1';
             if (state.config.baseBond !== undefined) document.getElementById('base-bond').value = state.config.baseBond;
             if (state.config.server !== undefined) document.getElementById('server-select').value = state.config.server;
             if (state.config.enableEventBonus !== undefined) document.getElementById('enable-event-bonus').checked = state.config.enableEventBonus;
             if (state.config.crownWar !== undefined) document.getElementById('enable-crown-war').checked = state.config.crownWar;
             if (state.config.crownClass !== undefined && state.config.crownClass) SELECTIONS.crownClass = state.config.crownClass;
+            refreshSupportLockLimitText();
         }
         if (state.selections) {
             if (state.selections.includeSvt) SELECTIONS.includeSvt = new Map(state.selections.includeSvt);
@@ -657,7 +668,7 @@ async function initApp() {
     renderExcludeSvtClassFilters();
     
     // 为所有基础配置输入添加自动保存
-    ['cost-limit', 'svt-limit', 'ce-limit', 'consider-support-ce', 'base-bond', 'server-select', 'enable-event-bonus', 'enable-crown-war'].forEach(id => {
+    ['cost-limit', 'svt-limit', 'ce-limit', 'consider-support-ce', 'support-ce-count', 'base-bond', 'server-select', 'enable-event-bonus', 'enable-crown-war'].forEach(id => {
         const el = document.getElementById(id);
         if (el) {
             el.addEventListener('change', () => {
@@ -669,7 +680,7 @@ async function initApp() {
                     }
                 } else if (id === 'enable-event-bonus') {
                     renderEventSelection(el.checked);
-                } else if (id === 'consider-support-ce') {
+                } else if (id === 'consider-support-ce' || id === 'support-ce-count') {
                     refreshSupportLockLimitText();
                     enforceSupportLockLimit(true);
                 }
