@@ -29,12 +29,16 @@ function parseAccountExport(text) {
         const cap = (id === MASH_ID ? 5 : 10) + Number(row.friendshipExceedCount);
         bonds.set(id, { rank, full: rank >= cap });
     });
-    return { name: String(game.name ?? ''), server, owned, bonds };
+    // 旧版导出可能没有冠位表，此时为null，导入时保留现有名单
+    const grand = Array.isArray(tables.userSvtGrand)
+        ? new Set(tables.userSvtGrand.filter(row => Number(row.grandSvt) === 1).map(row => Number(row.svtId)))
+        : null;
+    return { name: String(game.name ?? ''), server, owned, bonds, grand };
 }
 
 function classifyAccountServants(account) {
     const unavailable = new Set(account.server === 'CN' ? ALL_DATA.cnUnavailable : []);
-    const result = { owned: [], missing: [], full: [], bond15: [] };
+    const result = { owned: [], missing: [], full: [], bond15: [], grand: [] };
     ALL_DATA.servants.forEach(({ id }) => {
         if (unavailable.has(id)) return;
         if (!account.owned.has(id)) {
@@ -42,6 +46,7 @@ function classifyAccountServants(account) {
             return;
         }
         result.owned.push(id);
+        if (account.grand?.has(id)) result.grand.push(id);
         const bond = account.bonds.get(id);
         if (!bond) return;
         // 15绊从者即使已满也能提供全队加成，单独归类
@@ -77,6 +82,8 @@ async function handleImportFile(input) {
         document.getElementById('import-missing-count').textContent = groups.missing.length;
         document.getElementById('import-full-count').textContent = groups.full.length;
         document.getElementById('import-bond15-count').textContent = groups.bond15.length;
+        document.getElementById('import-grand-count').textContent = account.grand ? groups.grand.length : '文件中没有';
+        document.getElementById('import-grand').disabled = !account.grand;
         options.hidden = false;
         applyBtn.disabled = false;
     } catch (error) {
@@ -108,11 +115,12 @@ function applyImport() {
             SELECTIONS.bond15.set(id, full);
         });
     }
+    if (account.grand && checked('import-grand')) SELECTIONS.grandSvt = new Set(groups.grand);
     // 必选从者优先于导入的排除项
     const kept = excluded.filter(id => SELECTIONS.includeSvt.has(id)).length;
     normalizeSelectionConflicts();
 
-    ['include', 'exclude', 'bond15'].forEach(list => renderSelectionList('svt', list));
+    ['include', 'exclude', 'bond15', 'grand'].forEach(list => renderSelectionList('svt', list));
     saveState();
     document.getElementById('import-modal').close();
     showFlash(

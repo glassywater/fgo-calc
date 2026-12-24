@@ -177,19 +177,8 @@ func (h *Handler) Calculate(c *gin.Context) {
 		}
 	}
 
-	// 必选从者中标记为戴冠的人数
-	includeSvt := mapStr2Int(c.PostFormArray("includesvt"))
-	grandCount := 0
-	for i, grand := range c.PostFormArray("includesvtgrand") {
-		if i < len(includeSvt) && grand == "true" {
-			grandCount++
-		}
-	}
-	// 队内冠位从者总数（不含助战），已标记的必选从者计算在内
-	if total, err := strconv.Atoi(c.PostForm("grandcount")); err == nil {
-		grandCount = max(grandCount, total)
-	}
-	grandCount = min(grandCount, max(svtLimit, 0))
+	// 不指定从者时的队内冠位人数（不含助战）
+	grandCount, _ := strconv.Atoi(c.PostForm("grandcount"))
 
 	results, duration := h.service.Optimize(
 		costLimit,
@@ -199,7 +188,7 @@ func (h *Handler) Calculate(c *gin.Context) {
 		includeSupportCe,
 		excludeSupportCe,
 		allowTraits,
-		includeSvt,
+		mapStr2Int(c.PostFormArray("includesvt")),
 		c.PostFormArray("includesvtdiff"),
 		mapStr2Int(c.PostFormArray("excludesvt")),
 		mapStr2Int(c.PostFormArray("includece")),
@@ -211,6 +200,7 @@ func (h *Handler) Calculate(c *gin.Context) {
 		bond15Svt,
 		bond15Full,
 		grandCount,
+		mapStr2Int(c.PostFormArray("grandsvt")),
 	)
 
 	c.JSON(http.StatusOK, gin.H{

@@ -1137,7 +1137,7 @@
                     <input type="number" id="ce-limit" value="5" max="6" min="1" inputmode="numeric">
                     <small id="grand-ce-hint" hidden></small>
                 </label>
-                <label title="不含助战。每位冠位从者多一个0 Cost礼装位，已勾选“戴冠”的必选从者计算在内">
+                <label title="不含助战。不指定具体从者时使用，已设置冠位从者名单时填0即可；两者取较大值，不累加">
                     队内冠位从者数量
                     <input type="number" id="grand-count" value="0" max="6" min="0" inputmode="numeric">
                 </label>
@@ -1268,6 +1268,14 @@
                     </div>
                     <small style="display: block; margin-bottom: 0.5rem; opacity: 0.8;">15绊从者入队时全队羁绊+25%。勾选“已满”表示该从者羁绊已到上限，自身不再获得羁绊。<br>国服当前15绊即为上限；日服已开放16绊，未达16绊时请取消勾选。</small>
                     <div class="selection-grid" id="bond15-svt-list"></div>
+                </div>
+                <div>
+                    <div class="section-header">
+                        <h6>冠位从者</h6>
+                        <button class="outline btn-add" onclick="openModal('svt', 'grand')"><i data-lucide="award"></i> 添加</button>
+                    </div>
+                    <small style="display: block; margin-bottom: 0.5rem; opacity: 0.8;">名单内的从者入队时，每位多一个0 Cost礼装位，求解时按队伍实际成员计算。<br>名单不影响必选和排除，已排除的冠位从者不会入队。</small>
+                    <div class="selection-grid" id="grand-svt-list"></div>
                 </div>
             </div>
 
@@ -1412,6 +1420,7 @@
                 <label><input type="checkbox" id="import-missing" checked> 排除未拥有的从者（<span id="import-missing-count">0</span>）</label>
                 <label><input type="checkbox" id="import-full" checked> 排除羁绊已满的从者（<span id="import-full-count">0</span>，不含15绊）</label>
                 <label><input type="checkbox" id="import-bond15" checked> 将15绊从者加入15绊配置（<span id="import-bond15-count">0</span>）</label>
+                <label><input type="checkbox" id="import-grand" checked> 更新冠位从者名单（<span id="import-grand-count">0</span>）</label>
                 <label><input type="checkbox" id="import-replace"> 先清空现有的排除从者（重新导入时建议勾选）</label>
             </div>
             <footer style="margin-top: 1rem; text-align: right;">
@@ -1436,8 +1445,8 @@
         </article>
     </dialog>
 
-    <script src="/static/app.js?v=20261224-1"></script>
-    <script src="/static/picker.js?v=20260904-5"></script>
-    <script src="/static/import.js?v=20261223-1"></script>
+    <script src="/static/app.js?v=20261225-1"></script>
+    <script src="/static/picker.js?v=20261225-1"></script>
+    <script src="/static/import.js?v=20261225-1"></script>
 </body>
 </html>

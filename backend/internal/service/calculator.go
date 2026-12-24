@@ -7,8 +7,10 @@ import (
 	"log"
 	"math"
 	"runtime"
+	"slices"
 	"sort"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -356,30 +358,98 @@ func (s *CalculatorService) getEventMultiplier(svt *model.Servant, serverType st
 	return multiplier
 }
 
-// grandCostDiscount 返回戴冠从者追加礼装免除的cost。
-// 每位戴冠从者多带一张礼装且该礼装不计cost，因此免除组合中cost最高的grandCount张。
-func grandCostDiscount(ces []model.CraftEssence, grandCount int) int {
-	if grandCount <= 0 {
-		return 0
-	}
+// grandCostDiscounts 返回免除cost的累计值：第g项为组合中cost最高的g张礼装的cost之和。
+// 每位冠位从者多带一张礼装且该礼装不计cost，队内有g位冠位从者时免除第g项对应的cost。
+func grandCostDiscounts(ces []model.CraftEssence) []int {
 	costs := make([]int, len(ces))
 	for i, ce := range ces {
 		costs[i] = ce.Cost
 	}
 	sort.Sort(sort.Reverse(sort.IntSlice(costs)))
-	discount := 0
-	for _, cost := range costs[:min(grandCount, len(costs))] {
-		discount += cost
+	discounts := make([]int, len(ces)+1)
+	for i, cost := range costs {
+		discounts[i+1] = discounts[i] + cost
 	}
-	return discount
+	return discounts
 }
 
-func (s *CalculatorService) Optimize(costLimit int, svtLimit int, ceLimit int, supportLimit int, includeSupportCe []int, excludeSupportCe []int, allowTraits []int, includeSvt []int, includeSvtDiff []string, excludeSvt []int, includeCe []int, excludeCe []int, baseBond int, serverType string, enableEventBonus bool, selectedEventIds []int, bond15Svt []int, bond15Full []bool, grandCount int) ([]model.TeamResponse, time.Duration) {
+// maxTeamSlots 队伍从者数上限（pathSelection、收益上界的定长数组依赖它）
+const maxTeamSlots = 6
+
+type boundItem struct {
+	bonus   int
+	cost    int
+	isGrand bool
+}
+
+// 拉格朗日乘子（每1000基础羁绊下，每点cost折算的羁绊值）
+var boundLambdas = [...]float64{0, 4, 8, 14, 22, 35, 55, 90}
+
+// bondUpperBound 返回从items中选至多slots个从者所能得到的收益上界，不可行时返回-1。
+// 枚举冠位人数r∈[needGrand, rMax]（r=rMax表示至少rMax位），budget(r)为对应的从者cost预算。
+// 对任意λ≥0，Σbonus ≤ Σ(bonus-λ·cost) + λ·budget，因此取各λ的最小值仍是合法上界。
+func bondUpperBound(items []boundItem, slots int, needGrand int, rMax int, baseBond int, budget func(r int) int) int {
+	var bounds [maxTeamSlots + 1]float64
+	for r := needGrand; r <= rMax; r++ {
+		bounds[r] = math.Inf(1)
+	}
+	insertTop := func(top []float64, value float64) {
+		for i := range top {
+			if value > top[i] {
+				value, top[i] = top[i], value
+			}
+		}
+	}
+	for _, unit := range boundLambdas {
+		lambda := unit * float64(baseBond) / 1000.0
+		var grands, others [maxTeamSlots]float64
+		for i := range grands {
+			grands[i] = math.Inf(-1)
+		}
+		for _, item := range items {
+			value := float64(item.bonus) - lambda*float64(item.cost)
+			if item.isGrand {
+				insertTop(grands[:slots], value)
+			} else {
+				insertTop(others[:slots], value)
+			}
+		}
+		for r := needGrand; r <= rMax; r++ {
+			b := budget(r)
+			if b < 0 {
+				bounds[r] = -1
+				continue
+			}
+			value := lambda * float64(b)
+			for i := 0; i < r; i++ {
+				value += grands[i]
+			}
+			rest := others
+			if r == rMax {
+				for i := r; i < slots; i++ {
+					insertTop(rest[:slots], grands[i])
+				}
+			}
+			for i := 0; i < slots-r; i++ {
+				value += rest[i]
+			}
+			bounds[r] = min(bounds[r], value)
+		}
+	}
+	best := -1.0
+	for r := needGrand; r <= rMax; r++ {
+		best = max(best, bounds[r])
+	}
+	// 向上取整，避免浮点误差误剪
+	return int(math.Ceil(best + 1e-6))
+}
+
+// Optimize 求总羁绊最高的组合。
+// grandSvt为冠位从者名单，队内每有一位就多一个0 cost礼装位；
+// grandCount为不指定从者时的队内冠位人数下限，两者取较大值，不累加。
+func (s *CalculatorService) Optimize(costLimit int, svtLimit int, ceLimit int, supportLimit int, includeSupportCe []int, excludeSupportCe []int, allowTraits []int, includeSvt []int, includeSvtDiff []string, excludeSvt []int, includeCe []int, excludeCe []int, baseBond int, serverType string, enableEventBonus bool, selectedEventIds []int, bond15Svt []int, bond15Full []bool, grandCount int, grandSvt []int) ([]model.TeamResponse, time.Duration) {
 	startTime := time.Now()
 	log.Println("Optimize called with costLimit:", costLimit, "svtLimit:", svtLimit, "ceLimit:", ceLimit, "grandCount:", grandCount)
-
-	// 每位戴冠从者可多带一张礼装
-	ceLimit += grandCount
 
 	selectedEvents := make(map[int]bool)
 	for _, id := range selectedEventIds {
@@ -387,9 +457,6 @@ func (s *CalculatorService) Optimize(costLimit int, svtLimit int, ceLimit int, s
 	}
 
 	if len(includeSvt) > svtLimit {
-		return []model.TeamResponse{}, 0
-	}
-	if len(includeCe) > ceLimit {
 		return []model.TeamResponse{}, 0
 	}
 	if len(includeSupportCe) > supportLimit {
@@ -404,9 +471,26 @@ func (s *CalculatorService) Optimize(costLimit int, svtLimit int, ceLimit int, s
 		return []model.TeamResponse{}, 0
 	}
 
+	svtPool := s.FilterServants(allowTraits, includeSvt, excludeSvt, serverType)
+	log.Println("Servant Pool: ", len(svtPool))
+
+	grandCount = min(max(grandCount, 0), svtLimit)
+	grandSet := map[int]bool{}
+	for _, id := range grandSvt {
+		grandSet[id] = true
+	}
+	grandPoolCount := 0
+	for i := range svtPool {
+		if grandSet[svtPool[i].Id] {
+			grandPoolCount++
+		}
+	}
+	grandPoolCount = min(grandPoolCount, svtLimit)
+	maxGrand := max(grandCount, grandPoolCount)
+
 	// Prepare User CE Pool
 	userCePool := [][]model.CraftEssence{}
-	for i := mince; i <= ceLimit; i++ {
+	for i := mince; i <= ceLimit+maxGrand; i++ {
 		combs := s.GetCombination(i, includeCe, excludeCe, serverType)
 		userCePool = append(userCePool, combs...)
 	}
@@ -414,8 +498,6 @@ func (s *CalculatorService) Optimize(costLimit int, svtLimit int, ceLimit int, s
 	log.Println("User CE Pool: ", len(userCePool))
 	log.Println("Support CE Pool: ", len(supportPool))
 
-	svtPool := s.FilterServants(allowTraits, includeSvt, excludeSvt, serverType)
-	log.Println("Servant Pool: ", len(svtPool))
 	availableSvt := make(map[int]struct{}, len(svtPool))
 	for _, servant := range svtPool {
 		availableSvt[servant.Id] = struct{}{}
@@ -501,7 +583,9 @@ func (s *CalculatorService) Optimize(costLimit int, svtLimit int, ceLimit int, s
 			bond15NotFullCount++
 		}
 	}
-	qSize := min(svtLimit, bond15NotFullCount) + 1
+	// DP的第二维同时记录未满15绊人数q与冠位人数r，下标为 q*rSize+r
+	rSize := grandPoolCount + 1
+	qSize := (min(svtLimit, bond15NotFullCount) + 1) * rSize
 
 	type partyBonusState struct {
 		selected map[int]bool
@@ -607,6 +691,7 @@ func (s *CalculatorService) Optimize(costLimit int, svtLimit int, ceLimit int, s
 
 	type Job struct {
 		UserCEs []model.CraftEssence
+		Upper   int // 收益上界
 	}
 
 	numWorkers := runtime.GOMAXPROCS(0)
@@ -614,14 +699,156 @@ func (s *CalculatorService) Optimize(costLimit int, svtLimit int, ceLimit int, s
 	const BatchSize = 100
 	ceJobs := make(chan []Job, numWorkers*2)
 	resultsChan := make(chan []model.Team, numWorkers*2)
+	// 当前第OPTIMIZE_LIMIT名的羁绊值，收益上界低于它的组合无需求解
+	var bondThreshold atomic.Int64
+	bondThreshold.Store(-1)
 	var wg sync.WaitGroup
+
+	// 礼装组合级别的上界：每位从者取最优形态、最优助战和最低cost，在展开助战组合之前淘汰整个组合
+	type boundForm struct {
+		effects []SimpleEffect
+		percent float64 // 助战与活动加成
+		direct  int
+	}
+	type boundServant struct {
+		forms     []boundForm
+		cost      int
+		isGrand   bool
+		mandatory bool
+		noBond    bool
+	}
+	maxPartyBonus := 0
+	for _, state := range partyBonusStates {
+		maxPartyBonus = max(maxPartyBonus, state.bonus)
+	}
+	boundServants := make([]boundServant, len(svtPool))
+	boundMandatory, boundMandatoryCost, boundMandatoryGrand, boundOptionalGrand, boundProviders := 0, 0, 0, 0, 0
+	for i := range svtPool {
+		svt := &svtPool[i]
+		bs := boundServant{
+			cost:      math.MaxInt32,
+			isGrand:   grandSet[svt.Id],
+			mandatory: includeSvtSet[svt.Id],
+			noBond:    bond15FullSet[svt.Id],
+		}
+		eventPercent := 0.0
+		if enableEventBonus {
+			eventPercent = float64(s.getEventBonus(svt, serverType, selectedEvents) + maxPartyBonus)
+			if multiplier := s.getEventMultiplier(svt, serverType, selectedEvents); multiplier > 0 {
+				eventPercent += math.Round((multiplier - 1.0) * 100.0)
+			}
+		}
+		for key, detail := range svt.Diff {
+			bs.cost = min(bs.cost, detail.Cost)
+			form := boundForm{effects: svtDiffEffects[i][key], percent: math.Inf(-1), direct: math.MinInt32}
+			for k := range supportPool {
+				percent, direct := 0.0, 0
+				for n, idx := range supportDense[k] {
+					if supportTeatime[k][n] {
+						percent += 15.0
+						continue
+					}
+					percent += form.effects[idx].Percent
+					direct += form.effects[idx].Direct
+				}
+				form.percent = max(form.percent, percent)
+				form.direct = max(form.direct, direct)
+			}
+			form.percent += eventPercent
+			bs.forms = append(bs.forms, form)
+		}
+		boundServants[i] = bs
+		if bond15FullSet[svt.Id] || bond15NotFullSet[svt.Id] {
+			boundProviders++
+		}
+		if bs.mandatory {
+			boundMandatory++
+			boundMandatoryCost += bs.cost
+			if bs.isGrand {
+				boundMandatoryGrand++
+			}
+		} else if bs.isGrand {
+			boundOptionalGrand++
+		}
+	}
+	comboUpperBound := func(ces []model.CraftEssence, dense []int, discounts []int, buf *[]boundItem) int {
+		slots := svtLimit - boundMandatory
+		if slots < 0 {
+			return -1
+		}
+		ceCost := discounts[len(ces)]
+		grandsFor := func(r int) int { return max(grandCount, boundMandatoryGrand+r) }
+		rMax := min(boundOptionalGrand, slots)
+		needGrand := 0
+		for needGrand <= rMax && len(ces) > ceLimit+grandsFor(needGrand) {
+			needGrand++
+		}
+		if needGrand > rMax {
+			return -1
+		}
+		items := (*buf)[:0]
+		mandatoryBond := 0
+		for i := range boundServants {
+			bs := &boundServants[i]
+			bonus := 0
+			if !bs.noBond {
+				for f := range bs.forms {
+					form := &bs.forms[f]
+					percent, direct := form.percent, form.direct
+					for _, idx := range dense {
+						percent += form.effects[idx].Percent
+						direct += form.effects[idx].Direct
+					}
+					bonus = max(bonus, int(float64(baseBond)*percent/100.0)+direct+baseBond)
+				}
+			}
+			if bs.mandatory {
+				mandatoryBond += bonus
+			} else {
+				items = append(items, boundItem{bonus, bs.cost, bs.isGrand})
+			}
+		}
+		*buf = items
+		upper := bondUpperBound(items, slots, needGrand, rMax, baseBond, func(r int) int {
+			// r=rMax时冠位人数可能更多，按全部冠位计算减免
+			return costLimit - boundMandatoryCost - ceCost + discounts[min(grandsFor(r), len(ces))]
+		})
+		if upper < 0 {
+			return -1
+		}
+		return upper + mandatoryBond + svtLimit*int(float64(baseBond)*25.0*float64(min(svtLimit, boundProviders))/100.0)
+	}
+
+	// 先求出所有礼装组合的上界并按上界从高到低求解，尽早得到高阈值，剩余组合大多可以直接淘汰
+	jobs := make([]Job, len(userCePool))
+	var boundWg sync.WaitGroup
+	for w := 0; w < numWorkers; w++ {
+		boundWg.Add(1)
+		go func() {
+			defer boundWg.Done()
+			items := make([]boundItem, 0, len(svtPool))
+			dense := []int{}
+			for i := w; i < len(userCePool); i += numWorkers {
+				ces := userCePool[i]
+				dense = dense[:0]
+				for _, ce := range ces {
+					dense = append(dense, ceIdToDense[ce.Id])
+				}
+				jobs[i] = Job{UserCEs: ces, Upper: comboUpperBound(ces, dense, grandCostDiscounts(ces), &items)}
+			}
+		}()
+	}
+	boundWg.Wait()
+	jobs = slices.DeleteFunc(jobs, func(job Job) bool { return job.Upper < 0 })
+	slices.SortStableFunc(jobs, func(a, b Job) int { return b.Upper - a.Upper })
 
 	worker := func() {
 		defer wg.Done()
-		type pathSelection [6]uint16
+		type pathSelection [maxTeamSlots]uint16
 		type teamCandidate struct {
 			count   int
 			q       int
+			r       int
 			p       int
 			cost    int
 			bond    int
@@ -700,6 +927,7 @@ func (s *CalculatorService) Optimize(costLimit int, svtLimit int, ceLimit int, s
 
 		// Reusable slices to avoid allocation
 		optionalBonusesBuf := make([]model.SvtBonus, len(svtPool)*4) // *4 for multiple diffs estimate
+		boundItems := make([]boundItem, 0, len(svtPool))
 		userEffectTotals := make([]map[string]SimpleEffect, len(svtPool))
 		for svtIdx, svt := range svtPool {
 			userEffectTotals[svtIdx] = make(map[string]SimpleEffect, len(svt.Diff))
@@ -711,16 +939,19 @@ func (s *CalculatorService) Optimize(costLimit int, svtLimit int, ceLimit int, s
 			for _, job := range batch {
 				ceCombo := job.UserCEs
 
-				ceCost := 0
+				ceFullCost := 0
 				// Pre-calculate dense IDs for this combo
 				userCeDense := make([]int, len(ceCombo))
 				for k, ce := range ceCombo {
-					ceCost += ce.Cost
+					ceFullCost += ce.Cost
 					userCeDense[k] = ceIdToDense[ce.Id]
 				}
-				ceCost -= grandCostDiscount(ceCombo, grandCount)
+				discounts := grandCostDiscounts(ceCombo)
 
-				if ceCost > costLimit {
+				if ceFullCost-discounts[min(maxGrand, len(ceCombo))] > costLimit {
+					continue
+				}
+				if threshold := bondThreshold.Load(); threshold >= 0 && int64(job.Upper) < threshold {
 					continue
 				}
 				for svtIdx := range svtPool {
@@ -744,10 +975,11 @@ func (s *CalculatorService) Optimize(costLimit int, svtLimit int, ceLimit int, s
 						optionalBonuses := optionalBonusesBuf[:0]
 
 						currentSvtLimit := svtLimit
-						currentCostLimit := costLimit - ceCost
+						currentCostLimit := 0
 						validJob := true
 						mandatoryProviders := 0
 						mandatoryFull := 0
+						mandatoryGrand := 0
 
 						for svtIdx := 0; svtIdx < len(svtPool); svtIdx++ {
 							svt := &svtPool[svtIdx]
@@ -777,6 +1009,9 @@ func (s *CalculatorService) Optimize(costLimit int, svtLimit int, ceLimit int, s
 
 							if includeSvtSet[svt.Id] || partyState.selected[svt.Id] {
 								// Mandatory
+								if grandSet[svt.Id] {
+									mandatoryGrand++
+								}
 								if isBond15Full {
 									// 已满15绊：自身不再获得羁绊，仅占位并提供全队+25%
 									diffKey := ""
@@ -919,6 +1154,7 @@ func (s *CalculatorService) Optimize(costLimit int, svtLimit int, ceLimit int, s
 									Bonus:      bestBonus,
 									Cost:       bestCost,
 									IsProvider: isBond15NotFull,
+									IsGrand:    grandSet[svt.Id],
 								})
 							}
 						}
@@ -932,8 +1168,35 @@ func (s *CalculatorService) Optimize(costLimit int, svtLimit int, ceLimit int, s
 						}
 						mandatoryEarners := len(mandatoryBonuses) - mandatoryFull
 
-						currentCostLimit = costLimit - ceCost - mandatoryCost
 						currentSvtLimit = svtLimit - len(mandatoryBonuses)
+						if currentSvtLimit < 0 {
+							continue
+						}
+
+						providerCount := 0
+						optionalGrand := 0
+						for _, item := range optionalBonuses {
+							if item.IsProvider {
+								providerCount++
+							}
+							if item.IsGrand {
+								optionalGrand++
+							}
+						}
+						// r为可选从者中的冠位人数，达到rMax后不再区分（更多冠位没有额外收益）。
+						// 已满15绊的可选冠位从者走同质补位逻辑，不计入冠位人数。
+						rMax := 0
+						if grandCount < len(ceCombo) {
+							rMax = min(optionalGrand, currentSvtLimit, max(0, len(ceCombo)-mandatoryGrand))
+						}
+						if len(ceCombo) > ceLimit+max(grandCount, mandatoryGrand+rMax) {
+							continue
+						}
+						// 按最多冠位人数的减免额建表，出解时再按实际人数收紧
+						ceCostFor := func(r int) int {
+							return ceFullCost - discounts[min(max(grandCount, mandatoryGrand+r), len(ceCombo))]
+						}
+						currentCostLimit = costLimit - ceCostFor(rMax) - mandatoryCost
 
 						if currentCostLimit < 0 || currentSvtLimit < 0 {
 							validJob = false
@@ -943,32 +1206,60 @@ func (s *CalculatorService) Optimize(costLimit int, svtLimit int, ceLimit int, s
 							continue
 						}
 
-						// DP
-						const NEG = -1 << 60
-						providerCount := 0
-						for _, item := range optionalBonuses {
-							if item.IsProvider {
-								providerCount++
+						// 收益上界低于当前第OPTIMIZE_LIMIT名则剪枝
+						needGrand := max(0, len(ceCombo)-ceLimit-max(grandCount, mandatoryGrand))
+						if grandCount >= mandatoryGrand && needGrand > 0 {
+							needGrand += grandCount - mandatoryGrand
+						}
+						if needGrand > rMax {
+							continue
+						}
+						if threshold := bondThreshold.Load(); threshold >= 0 {
+							boundItems = boundItems[:0]
+							for _, item := range optionalBonuses {
+								boundItems = append(boundItems, boundItem{item.Bonus, item.Cost, item.IsGrand})
+							}
+							upper := bondUpperBound(boundItems, currentSvtLimit, needGrand, rMax, baseBond, func(r int) int {
+								return costLimit - ceCostFor(r) - mandatoryCost
+							})
+							if upper < 0 {
+								continue
+							}
+							maxProviders := mandatoryProviders + min(currentSvtLimit, providerCount+len(bond15Providers))
+							upper += mandatoryBond + (mandatoryEarners+currentSvtLimit)*int(float64(baseBond)*25.0*float64(maxProviders)/100.0)
+							if int64(upper) < threshold {
+								continue
 							}
 						}
+
+						// DP
+						const NEG = -1 << 60
 						qMax := min(currentSvtLimit, providerCount)
 						// Reset DP tables
 						for i := 0; i <= currentSvtLimit; i++ {
 							for q := 0; q <= qMax; q++ {
-								for j := 0; j <= currentCostLimit; j++ {
-									dp[i][q][j] = NEG
-									paths[i][q][j] = pathSelection{}
+								for r := 0; r <= rMax; r++ {
+									qr := q*rSize + r
+									for j := 0; j <= currentCostLimit; j++ {
+										dp[i][qr][j] = NEG
+										paths[i][qr][j] = pathSelection{}
+									}
 								}
 							}
 						}
 						dp[0][0][0] = 0
 
-						costGroups := make([][]int, currentCostLimit+1)
+						// 冠位与非冠位从者分组：组内只取收益最高的前几个，混在一起会漏掉收益略低的冠位从者
+						costGroups := make([][]int, (currentCostLimit+1)*2)
 						for itemIdx, item := range optionalBonuses {
 							if item.Cost > currentCostLimit {
 								continue
 							}
-							group := costGroups[item.Cost]
+							groupIdx := item.Cost * 2
+							if item.IsGrand && rMax > 0 {
+								groupIdx++
+							}
+							group := costGroups[groupIdx]
 							insertAt := len(group)
 							for i, existingIdx := range group {
 								if item.Bonus > optionalBonuses[existingIdx].Bonus {
@@ -985,11 +1276,11 @@ func (s *CalculatorService) Optimize(costLimit int, svtLimit int, ceLimit int, s
 							if len(group) > currentSvtLimit {
 								group = group[:currentSvtLimit]
 							}
-							costGroups[item.Cost] = group
+							costGroups[groupIdx] = group
 						}
 						// 每个cost组内按收益降序排列，记录前t个物品中未满15绊provider的数量
-						costGroupProviders := make([][]int, currentCostLimit+1)
-						for cost, group := range costGroups {
+						costGroupProviders := make([][]int, len(costGroups))
+						for groupIdx, group := range costGroups {
 							if len(group) == 0 {
 								continue
 							}
@@ -1000,48 +1291,57 @@ func (s *CalculatorService) Optimize(costLimit int, svtLimit int, ceLimit int, s
 									prov[take+1]++
 								}
 							}
-							costGroupProviders[cost] = prov
+							costGroupProviders[groupIdx] = prov
 						}
 
-						for cost, group := range costGroups {
+						for groupIdx, group := range costGroups {
 							if len(group) == 0 {
 								continue
 							}
-							prov := costGroupProviders[cost]
+							cost := groupIdx / 2
+							grandStep := groupIdx % 2
+							prov := costGroupProviders[groupIdx]
 							for k := 0; k <= currentSvtLimit; k++ {
 								for q := 0; q <= qMax; q++ {
-									for j := 0; j <= currentCostLimit; j++ {
-										nextDP[k][q][j] = NEG
-										nextPaths[k][q][j] = pathSelection{}
+									for r := 0; r <= rMax; r++ {
+										qr := q*rSize + r
+										for j := 0; j <= currentCostLimit; j++ {
+											nextDP[k][qr][j] = NEG
+											nextPaths[k][qr][j] = pathSelection{}
+										}
 									}
 								}
 							}
 							for k := 0; k <= currentSvtLimit; k++ {
 								for q := 0; q <= qMax; q++ {
-									for j := 0; j <= currentCostLimit; j++ {
-										if dp[k][q][j] == NEG {
-											continue
-										}
-										bond := dp[k][q][j]
-										selection := paths[k][q][j]
-										maxTake := min(len(group), currentSvtLimit-k)
-										for take := 0; take <= maxTake; take++ {
-											newQ := q + prov[take]
-											if newQ > qMax {
-												break
+									for r := 0; r <= rMax; r++ {
+										qr := q*rSize + r
+										for j := 0; j <= currentCostLimit; j++ {
+											if dp[k][qr][j] == NEG {
+												continue
 											}
-											newCost := j + take*cost
-											if newCost > currentCostLimit {
-												break
-											}
-											if take > 0 {
-												itemIdx := group[take-1]
-												bond += optionalBonuses[itemIdx].Bonus
-												selection[k+take-1] = uint16(itemIdx + 1)
-											}
-											if bond > nextDP[k+take][newQ][newCost] {
-												nextDP[k+take][newQ][newCost] = bond
-												nextPaths[k+take][newQ][newCost] = selection
+											bond := dp[k][qr][j]
+											selection := paths[k][qr][j]
+											maxTake := min(len(group), currentSvtLimit-k)
+											for take := 0; take <= maxTake; take++ {
+												newQ := q + prov[take]
+												if newQ > qMax {
+													break
+												}
+												newCost := j + take*cost
+												if newCost > currentCostLimit {
+													break
+												}
+												if take > 0 {
+													itemIdx := group[take-1]
+													bond += optionalBonuses[itemIdx].Bonus
+													selection[k+take-1] = uint16(itemIdx + 1)
+												}
+												newQR := newQ*rSize + min(r+take*grandStep, rMax)
+												if bond > nextDP[k+take][newQR][newCost] {
+													nextDP[k+take][newQR][newCost] = bond
+													nextPaths[k+take][newQR][newCost] = selection
+												}
 											}
 										}
 									}
@@ -1058,49 +1358,61 @@ func (s *CalculatorService) Optimize(costLimit int, svtLimit int, ceLimit int, s
 						// 与cost无关，因此对每个(k,q,p)取cost维前缀最优是精确的。
 						for k := 0; k <= currentSvtLimit; k++ {
 							for q := 0; q <= qMax; q++ {
-								best := NEG
-								bestJ := 0
-								for j := 0; j <= currentCostLimit; j++ {
-									if dp[k][q][j] != NEG && dp[k][q][j] >= best {
-										best = dp[k][q][j]
-										bestJ = j
+								for r := 0; r <= rMax; r++ {
+									qr := q*rSize + r
+									best := NEG
+									bestJ := 0
+									for j := 0; j <= currentCostLimit; j++ {
+										if dp[k][qr][j] != NEG && dp[k][qr][j] >= best {
+											best = dp[k][qr][j]
+											bestJ = j
+										}
+										prefBond[k][qr][j] = best
+										prefJ[k][qr][j] = bestJ
 									}
-									prefBond[k][q][j] = best
-									prefJ[k][q][j] = bestJ
 								}
 							}
 						}
 
 						candidates := make([]teamCandidate, 0, OPTIMIZE_LIMIT)
-						for k := 0; k <= currentSvtLimit; k++ {
-							earners := mandatoryEarners + k
-							if earners == 0 {
-								// 纯已满15绊的队伍没有任何羁绊收益
+						for r := 0; r <= rMax; r++ {
+							if len(ceCombo) > ceLimit+max(grandCount, mandatoryGrand+r) {
 								continue
 							}
-							for q := 0; q <= qMax; q++ {
-								for p := 0; p <= len(bond15Providers) && p+k <= currentSvtLimit; p++ {
-									jLimit := currentCostLimit - providerCostPrefix[p]
-									if jLimit < 0 {
-										break
+							ceCost := ceCostFor(r)
+							rCostLimit := costLimit - ceCost - mandatoryCost
+							for k := 0; k <= currentSvtLimit; k++ {
+								earners := mandatoryEarners + k
+								if earners == 0 {
+									// 纯已满15绊的队伍没有任何羁绊收益
+									continue
+								}
+								for q := 0; q <= qMax; q++ {
+									qr := q*rSize + r
+									for p := 0; p <= len(bond15Providers) && p+k <= currentSvtLimit; p++ {
+										jLimit := rCostLimit - providerCostPrefix[p]
+										if jLimit < 0 {
+											break
+										}
+										best := prefBond[k][qr][jLimit]
+										if best == NEG {
+											continue
+										}
+										providers := mandatoryProviders + q + p
+										bonus15 := 0
+										if providers > 0 {
+											bonus15 = earners * int(float64(baseBond)*25.0*float64(providers)/100.0)
+										}
+										candidates = addCandidate(candidates, teamCandidate{
+											count:   k,
+											q:       q,
+											r:       r,
+											p:       p,
+											cost:    ceCost + mandatoryCost + prefJ[k][qr][jLimit] + providerCostPrefix[p],
+											bond:    mandatoryBond + best + bonus15,
+											bonus15: bonus15,
+										})
 									}
-									best := prefBond[k][q][jLimit]
-									if best == NEG {
-										continue
-									}
-									providers := mandatoryProviders + q + p
-									bonus15 := 0
-									if providers > 0 {
-										bonus15 = earners * int(float64(baseBond)*25.0*float64(providers)/100.0)
-									}
-									candidates = addCandidate(candidates, teamCandidate{
-										count:   k,
-										q:       q,
-										p:       p,
-										cost:    ceCost + mandatoryCost + prefJ[k][q][jLimit] + providerCostPrefix[p],
-										bond:    mandatoryBond + best + bonus15,
-										bonus15: bonus15,
-									})
 								}
 							}
 						}
@@ -1117,8 +1429,8 @@ func (s *CalculatorService) Optimize(costLimit int, svtLimit int, ceLimit int, s
 								team.Servants = append(team.Servants, sb.Svt)
 								team.DiffChoice = append(team.DiffChoice, sb.DiffKey)
 							}
-							j := candidate.cost - ceCost - mandatoryCost - providerCostPrefix[candidate.p]
-							selection := paths[candidate.count][candidate.q][j]
+							j := candidate.cost - ceCostFor(candidate.r) - mandatoryCost - providerCostPrefix[candidate.p]
+							selection := paths[candidate.count][candidate.q*rSize+candidate.r][j]
 							for i := 0; i < candidate.count; i++ {
 								itemIdx := int(selection[i]) - 1
 								if itemIdx < 0 {
@@ -1156,8 +1468,11 @@ func (s *CalculatorService) Optimize(costLimit int, svtLimit int, ceLimit int, s
 			batchSize = 1
 		}
 		batch := make([]Job, 0, batchSize)
-		for _, userCEs := range userCePool {
-			batch = append(batch, Job{UserCEs: userCEs})
+		for _, job := range jobs {
+			if int64(job.Upper) < bondThreshold.Load() {
+				break
+			}
+			batch = append(batch, job)
 			if len(batch) >= batchSize {
 				ceJobs <- batch
 				batch = make([]Job, 0, batchSize)
@@ -1188,6 +1503,9 @@ func (s *CalculatorService) Optimize(costLimit int, svtLimit int, ceLimit int, s
 					heap.Fix(h, 0)
 				}
 			}
+		}
+		if h.Len() == OPTIMIZE_LIMIT {
+			bondThreshold.Store(int64((*h)[0].TotalBond))
 		}
 	}
 

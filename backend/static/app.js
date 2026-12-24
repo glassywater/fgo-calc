@@ -7,7 +7,7 @@ const STATE_VERSION = 3;
 function createDefaultSelections() {
     return {
         includeSvt: new Map(),
-        grandSvt: new Set(), // 必选从者中戴冠的id
+        grandSvt: new Set(), // 冠位从者名单，与是否必选无关
         excludeSvt: new Set(),
         includeCe: new Set(),
         excludeCe: new Set(),
@@ -422,27 +422,26 @@ function isSupportCandidateCe(ce) {
     });
 }
 
-// 戴冠从者的追加礼装由后端免除cost；未标记戴冠从者时，戴冠战沿用固定+12的估算
+// 冠位从者的追加礼装由后端免除cost；完全没有冠位信息时，戴冠战沿用固定+12的估算
 function getCrownCostBonus() {
-    return document.getElementById('enable-crown-war').checked && getGrandCount() === 0 ? 12 : 0;
+    return document.getElementById('enable-crown-war').checked
+        && getGrandCount() === 0 && SELECTIONS.grandSvt.size === 0 ? 12 : 0;
 }
 
-// 队内冠位从者总数（不含助战），已勾选“戴冠”的必选从者计算在内
+// 手动指定的队内冠位人数（不含助战），与冠位从者名单取较大值，不累加
 function getGrandCount() {
     const read = id => parseInt(document.getElementById(id).value, 10) || 0;
-    const count = Math.max(read('grand-count'), SELECTIONS.grandSvt.size);
-    return Math.min(count, Math.max(read('svt-limit'), 0));
+    return Math.max(0, Math.min(read('grand-count'), read('svt-limit')));
 }
 
-function refreshGrandSvt() {
-    SELECTIONS.grandSvt.forEach(id => {
-        if (!SELECTIONS.includeSvt.has(id)) SELECTIONS.grandSvt.delete(id);
-    });
+function refreshGrandHint() {
     const hint = document.getElementById('grand-ce-hint');
     if (!hint) return;
     const count = getGrandCount();
-    hint.hidden = count === 0;
-    hint.textContent = `冠位从者另加 ${count} 张（0 Cost）`;
+    const listed = SELECTIONS.grandSvt.size > 0;
+    hint.hidden = count === 0 && !listed;
+    if (count > 0) hint.textContent = `冠位从者${listed ? '至少' : ''}另加 ${count} 张（0 Cost）`;
+    else hint.textContent = '队内每有一位冠位从者另加 1 张（0 Cost）';
 }
 
 function refreshSupportLockLimitText() {
@@ -503,6 +502,12 @@ function pruneInvalidSelectionsByServer() {
             changed = true;
         }
     }
+    for (const id of Array.from(SELECTIONS.grandSvt)) {
+        if (!availableServants.has(id)) {
+            SELECTIONS.grandSvt.delete(id);
+            changed = true;
+        }
+    }
     for (const id of Array.from(SELECTIONS.bond15.keys())) {
         if (!availableServants.has(id)) {
             SELECTIONS.bond15.delete(id);
@@ -518,6 +523,7 @@ function pruneInvalidSelectionsByServer() {
         renderSelectionList('svt', 'include');
         renderSelectionList('svt', 'exclude');
         renderSelectionList('svt', 'bond15');
+        renderSelectionList('svt', 'grand');
     }
 
     return changed;
@@ -621,7 +627,6 @@ function applyState(state) {
             if (state.config.crownWar !== undefined) document.getElementById('enable-crown-war').checked = state.config.crownWar;
             if (state.config.crownClass !== undefined && state.config.crownClass) SELECTIONS.crownClass = state.config.crownClass;
             refreshSupportLockLimitText();
-            refreshGrandSvt();
         }
         if (state.selections) {
             if (state.selections.includeSvt) SELECTIONS.includeSvt = new Map(state.selections.includeSvt);
@@ -639,6 +644,7 @@ function applyState(state) {
             renderSelectionList('svt', 'include');
             renderSelectionList('svt', 'exclude');
             renderSelectionList('svt', 'bond15');
+            renderSelectionList('svt', 'grand');
             renderSelectionList('ce', 'include');
             renderSelectionList('ce', 'exclude');
             renderSelectionList('ce', 'supportLock');
@@ -726,7 +732,7 @@ async function initApp() {
             });
             if (el.type === 'number' || el.type === 'text') {
                 el.addEventListener('input', () => {
-                    refreshGrandSvt();
+                    refreshGrandHint();
                     saveState();
                 });
             }
@@ -1092,6 +1098,7 @@ function removeItem(type, list, id) {
         SELECTIONS[key].delete(id);
     }
     renderSelectionList(type, list);
+    if (type === 'svt' && list === 'grand') renderSelectionList('svt', 'include');
     saveState();
 }
 
@@ -1100,7 +1107,7 @@ function renderSelectionList(type, list) {
     const container = document.getElementById(getSelectionContainerId(type, list));
     if (!container) return;
     container.innerHTML = '';
-    if (type === 'svt' && list === 'include') refreshGrandSvt();
+    if (type === 'svt' && list === 'grand') refreshGrandHint();
     const items = type === 'svt' ? getActiveServants() : ALL_DATA.craftEssences;
     
     const selection = (type === 'svt' && list === 'include') ? 
@@ -1137,7 +1144,7 @@ function renderSelectionList(type, list) {
             if (type === 'svt' && list === 'include') {
                 const toggle = document.createElement('label');
                 toggle.className = 'bond15-full-toggle';
-                toggle.title = '戴冠从者可携带两张礼装，追加的一张不计Cost';
+                toggle.title = '冠位从者可携带两张礼装，追加的一张不计Cost';
                 const checkbox = document.createElement('input');
                 checkbox.type = 'checkbox';
                 checkbox.checked = SELECTIONS.grandSvt.has(id);
@@ -1145,7 +1152,7 @@ function renderSelectionList(type, list) {
                 checkbox.onchange = () => {
                     if (checkbox.checked) SELECTIONS.grandSvt.add(id);
                     else SELECTIONS.grandSvt.delete(id);
-                    refreshGrandSvt();
+                    renderSelectionList('svt', 'grand');
                     saveState();
                 };
                 toggle.append(checkbox, '戴冠');
@@ -1217,6 +1224,7 @@ async function calculate() {
         params.append('svtlimit', document.getElementById('svt-limit').value);
         params.append('celimit', document.getElementById('ce-limit').value);
         params.append('grandcount', getGrandCount());
+        SELECTIONS.grandSvt.forEach(id => params.append('grandsvt', id));
         params.append('supportlimit', getSupportLimitValue());
         params.append('basebond', document.getElementById('base-bond').value);
         params.append('server', document.getElementById('server-select').value);
@@ -1227,7 +1235,6 @@ async function calculate() {
         SELECTIONS.includeSvt.forEach((diff, id) => {
             params.append('includesvt', id);
             params.append('includesvtdiff', diff);
-            params.append('includesvtgrand', SELECTIONS.grandSvt.has(id) ? 'true' : 'false');
         });
         SELECTIONS.excludeSvt.forEach(id => params.append('excludesvt', id));
         SELECTIONS.includeCe.forEach(id => params.append('includece', id));

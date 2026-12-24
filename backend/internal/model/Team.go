@@ -6,6 +6,7 @@ type SvtBonus struct {
 	Bonus      int
 	Cost       int
 	IsProvider bool
+	IsGrand    bool // 冠位从者，在队时多一个0 cost礼装位
 }
 
 type Team struct {

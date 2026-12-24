@@ -4,6 +4,8 @@ function openModal(type, list) {
     currentModal = {type, list};
     if (type === 'svt' && list === 'bond15') {
         document.getElementById('modal-title').textContent = '选择15绊从者';
+    } else if (type === 'svt' && list === 'grand') {
+        document.getElementById('modal-title').textContent = '选择冠位从者';
     } else if (type === 'ce' && list === 'supportLock') {
         document.getElementById('modal-title').textContent = '选择锁定助战礼装';
     } else if (type === 'ce' && list === 'excludeSupport') {
@@ -168,6 +170,7 @@ function togglePickerItem(id) {
         else if (type === 'svt' && list === 'bond15') SELECTIONS.bond15.delete(id);
         else SELECTIONS[getSelectionKey(type, list)].delete(id);
         renderSelectionList(type, list);
+        if (type === 'svt' && list === 'grand') renderSelectionList('svt', 'include');
         saveState();
         populateModalGrid(document.getElementById('modal-search').value);
         return;
