@@ -185,6 +185,11 @@ func (h *Handler) Calculate(c *gin.Context) {
 			grandCount++
 		}
 	}
+	// 队内冠位从者总数（不含助战），已标记的必选从者计算在内
+	if total, err := strconv.Atoi(c.PostForm("grandcount")); err == nil {
+		grandCount = max(grandCount, total)
+	}
+	grandCount = min(grandCount, max(svtLimit, 0))
 
 	results, duration := h.service.Optimize(
 		costLimit,

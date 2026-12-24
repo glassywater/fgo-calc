@@ -424,7 +424,14 @@ function isSupportCandidateCe(ce) {
 
 // 戴冠从者的追加礼装由后端免除cost；未标记戴冠从者时，戴冠战沿用固定+12的估算
 function getCrownCostBonus() {
-    return document.getElementById('enable-crown-war').checked && SELECTIONS.grandSvt.size === 0 ? 12 : 0;
+    return document.getElementById('enable-crown-war').checked && getGrandCount() === 0 ? 12 : 0;
+}
+
+// 队内冠位从者总数（不含助战），已勾选“戴冠”的必选从者计算在内
+function getGrandCount() {
+    const read = id => parseInt(document.getElementById(id).value, 10) || 0;
+    const count = Math.max(read('grand-count'), SELECTIONS.grandSvt.size);
+    return Math.min(count, Math.max(read('svt-limit'), 0));
 }
 
 function refreshGrandSvt() {
@@ -433,9 +440,9 @@ function refreshGrandSvt() {
     });
     const hint = document.getElementById('grand-ce-hint');
     if (!hint) return;
-    const count = SELECTIONS.grandSvt.size;
+    const count = getGrandCount();
     hint.hidden = count === 0;
-    hint.textContent = `戴冠从者另加 ${count} 张`;
+    hint.textContent = `冠位从者另加 ${count} 张（0 Cost）`;
 }
 
 function refreshSupportLockLimitText() {
@@ -550,6 +557,7 @@ function saveState() {
             ceLimit: document.getElementById('ce-limit').value,
             considerSupportCe: document.getElementById('consider-support-ce').checked,
             supportCeCount: document.getElementById('support-ce-count').value,
+            grandCount: document.getElementById('grand-count').value,
             baseBond: document.getElementById('base-bond').value,
             server: document.getElementById('server-select').value,
             enableEventBonus: document.getElementById('enable-event-bonus').checked,
@@ -604,6 +612,7 @@ function applyState(state) {
                 const legacyLimit = parseInt(state.config.supportLimit, 10);
                 document.getElementById('consider-support-ce').checked = !Number.isNaN(legacyLimit) && legacyLimit > 0;
             }
+            document.getElementById('grand-count').value = state.config.grandCount ?? '0';
             // 旧state没有该字段，回到默认值1
             document.getElementById('support-ce-count').value = String(state.config.supportCeCount) === '2' ? '2' : '1';
             if (state.config.baseBond !== undefined) document.getElementById('base-bond').value = state.config.baseBond;
@@ -612,6 +621,7 @@ function applyState(state) {
             if (state.config.crownWar !== undefined) document.getElementById('enable-crown-war').checked = state.config.crownWar;
             if (state.config.crownClass !== undefined && state.config.crownClass) SELECTIONS.crownClass = state.config.crownClass;
             refreshSupportLockLimitText();
+            refreshGrandSvt();
         }
         if (state.selections) {
             if (state.selections.includeSvt) SELECTIONS.includeSvt = new Map(state.selections.includeSvt);
@@ -687,7 +697,7 @@ async function initApp() {
     renderExcludeSvtClassFilters();
     
     // 为所有基础配置输入添加自动保存
-    ['cost-limit', 'svt-limit', 'ce-limit', 'consider-support-ce', 'support-ce-count', 'base-bond', 'server-select', 'enable-event-bonus', 'enable-crown-war'].forEach(id => {
+    ['cost-limit', 'svt-limit', 'ce-limit', 'grand-count', 'consider-support-ce', 'support-ce-count', 'base-bond', 'server-select', 'enable-event-bonus', 'enable-crown-war'].forEach(id => {
         const el = document.getElementById(id);
         if (el) {
             el.addEventListener('change', () => {
@@ -715,7 +725,10 @@ async function initApp() {
                 saveState();
             });
             if (el.type === 'number' || el.type === 'text') {
-                el.addEventListener('input', saveState);
+                el.addEventListener('input', () => {
+                    refreshGrandSvt();
+                    saveState();
+                });
             }
         }
     });
@@ -1203,6 +1216,7 @@ async function calculate() {
         params.append('costlimit', costLimit);
         params.append('svtlimit', document.getElementById('svt-limit').value);
         params.append('celimit', document.getElementById('ce-limit').value);
+        params.append('grandcount', getGrandCount());
         params.append('supportlimit', getSupportLimitValue());
         params.append('basebond', document.getElementById('base-bond').value);
         params.append('server', document.getElementById('server-select').value);
@@ -1423,7 +1437,7 @@ function renderResults(teams, backendDuration, networkDuration) {
         teamDiv.appendChild(ceGrid);
 
         const ceLimit = Math.max(
-            parseInt(document.getElementById('ce-limit').value, 10) + SELECTIONS.grandSvt.size,
+            parseInt(document.getElementById('ce-limit').value, 10) + getGrandCount(),
             team.CraftEssences.length
         );
          for (let i = 0; i < ceLimit; i++) {
